@@ -1,6 +1,6 @@
 # AISecTracker
 
-**AISecTracker** is a knowledge management tool that automatically collects, classifies, and summarizes AI security papers from arXiv, exports them to Obsidian, and visualizes research trends on a Streamlit dashboard.
+**AISecTracker** is a knowledge management tool that automatically collects, classifies, and summarizes AI security papers from arXiv, and visualizes research trends on a Streamlit dashboard.
 
 > Designed to help developers, researchers, and students navigate the complex landscape of AI security literature.
 
@@ -11,23 +11,24 @@
 ## Features (Phase 1)
 
 - **Paper Collection** — Fetch AI security papers and metadata via the arXiv API
-- **Auto Classification** — Categorize papers using a supervised ML classifier trained on 15,000 labeled samples
-- **LLM Summarization** — Generate structured summaries with Claude / GPT API
-- **Obsidian Export** — Save summaries as Markdown files to a local Obsidian Vault
-- **Time-Series Charts** — Visualize paper volume trends per category over time
-- **Dashboard** — Integrated Streamlit UI for browsing and filtering papers
+- **LLM Classification** — Zero-shot categorization using the configured LLM provider (Claude / GPT / Gemini / Ollama)
+- **LLM Summarization** — Generate structured Japanese summaries using full paper text (ar5iv HTML) or abstract fallback
+- **Research Trends** — Time-series and category breakdown charts via Plotly
+- **Dashboard** — Multi-page Streamlit UI (list view + detail view) with category/keyword filters
+- **Basic Auth** — nginx-level HTTP Basic Authentication for the dashboard
 
 ## Milestones
 
 ### Phase 1 — Core Features *(current)*
 
-- [ ] arXiv API paper collection with metadata
-- [ ] Supervised ML classifier (sentence-transformers + scikit-learn)
-- [ ] LLM-based structured summarization (Claude API)
-- [ ] Obsidian Vault export (Markdown with YAML front matter)
-- [ ] Time-series line chart by category (Plotly)
-- [ ] Streamlit dashboard
-- [ ] Docker Compose + nginx deployment
+- [x] arXiv API paper collection with metadata
+- [x] LLM-based zero-shot classifier (no training required)
+- [x] LLM-based structured summarization (ar5iv full-text + abstract fallback)
+- [x] Multi-provider LLM support (Claude / GPT / Gemini / Ollama)
+- [x] PostgreSQL storage for papers, classifications, and summaries
+- [x] Time-series line chart by category (Plotly)
+- [x] Multi-page Streamlit dashboard (list → detail)
+- [x] Docker Compose + nginx with Basic Auth
 
 ### Phase 2 — Reading Support
 
@@ -36,7 +37,7 @@
 - [ ] Inline terminology glossary
 - [ ] Attack–Defense mapping (which defense counters which attack)
 - [ ] RAG-based Q&A chat per paper
-- [ ] Similar paper recommendations (Sentence Embedding)
+- [ ] Similar paper recommendations
 - [ ] Papers with Code integration (link to implementations)
 - [ ] Category-based learning roadmap
 
@@ -54,34 +55,29 @@
 arXiv API
     │
     ▼
-┌─────────────────────────────────────────────────┐
-│  Docker Compose                                 │
-│                                                 │
-│  ┌──────────┐    ┌────────────────────────────┐ │
-│  │  nginx   │───▶│  Streamlit Dashboard       │ │
-│  │ (proxy)  │    │  - Time-series charts      │ │
-│  └──────────┘    │  - Paper browser           │ │
-│                  └───────────┬────────────────┘ │
-│                              │                  │
-│                  ┌───────────▼────────────────┐ │
-│                  │      PostgreSQL             │ │
-│                  │  papers / classifications  │ │
-│                  │  summaries / exports       │ │
-│                  └───────────┬────────────────┘ │
-│                              │                  │
-│  ┌───────────────────────────▼────────────────┐ │
-│  │  Pipeline (batch)                          │ │
-│  │  collector → classifier → summarizer       │ │
-│  │                        → obsidian_exporter │ │
-│  └─────────────────────────────┬──────────────┘ │
-└────────────────────────────────┼────────────────┘
-                                 │ volume mount
-                     ┌───────────▼──────────┐
-                     │   Obsidian Vault     │
-                     │  (local Markdown)    │
-                     └──────────────────────┘
+┌────────────────────────────────────────────────┐
+│  Docker Compose                                │
+│                                                │
+│  ┌──────────┐    ┌──────────────────────────┐  │
+│  │  nginx   │───▶│  Streamlit Dashboard     │  │
+│  │ (proxy + │    │  - Overview (charts)     │  │
+│  │  Basic   │    │  - Papers (list + filter)│  │
+│  │  Auth)   │    │  - Detail (full summary) │  │
+│  └──────────┘    └────────────┬─────────────┘  │
+│                               │                │
+│                  ┌────────────▼─────────────┐  │
+│                  │      PostgreSQL           │  │
+│                  │  papers / classifications │  │
+│                  │  summaries               │  │
+│                  └────────────┬─────────────┘  │
+│                               │                │
+│  ┌────────────────────────────▼─────────────┐  │
+│  │  Pipeline (batch)                        │  │
+│  │  collector → classifier → summarizer     │  │
+│  └──────────────────────────────────────────┘  │
+└────────────────────────────────────────────────┘
 
-Claude API / OpenAI API ──▶ summarizer
+LLM API (Claude / GPT / Gemini / Ollama) ──▶ classifier + summarizer
 ```
 
 ## Category Taxonomy
@@ -101,60 +97,65 @@ See [docs/category_taxonomy.md](docs/category_taxonomy.md) for the full taxonomy
 
 ## Tech Stack
 
-| Layer | Technology |
-|-------|-----------|
-| Language | Python 3.12 |
-| Database | PostgreSQL |
-| ORM / Driver | SQLAlchemy + psycopg2-binary |
-| Paper Collection | `arxiv` library |
-| Classifier | sentence-transformers + scikit-learn |
-| LLM | Claude API (claude-sonnet-4-6) / OpenAI API |
-| Dashboard | Streamlit + Plotly |
-| Infrastructure | Docker Compose + nginx |
-| External Storage | Obsidian (local Vault via volume mount) |
+| Layer | Technology | Notes |
+|-------|-----------|-------|
+| Language | Python 3.12 | |
+| Database | PostgreSQL | |
+| ORM / Driver | SQLAlchemy + psycopg2-binary | |
+| Paper Collection | `arxiv` library | Rate limit: 3 sec/request |
+| Full-text Fetch | `httpx` + `beautifulsoup4` | ar5iv HTML; fallback to abstract |
+| Classifier | LLM (zero-shot) | No training required |
+| LLM | Claude / GPT / Gemini / Ollama | Provider selectable in settings.yaml |
+| Dashboard | Streamlit + Plotly | Multi-page |
+| Infrastructure | Docker Compose + nginx | Basic Auth enabled |
 
 ## Project Structure
 
 ```
 AISecTracker/
 ├── docker-compose.yml
-├── nginx/
-│   └── nginx.conf
-├── data/
-│   ├── raw/                        # Raw data fetched from arXiv
-│   ├── processed/                  # Classified and enriched data
-│   └── legacy/                     # Existing 15,000 labeled papers (migration source)
-├── src/
+├── docker/
+│   ├── nginx/
+│   │   ├── Dockerfile
+│   │   ├── nginx.conf          # Basic Auth + reverse proxy
+│   │   └── entrypoint.sh       # Generates .htpasswd at startup
 │   ├── pipeline/
-│   │   ├── collector.py            # arXiv API collection
-│   │   ├── classifier.py           # Inference with trained classifier
-│   │   ├── summarizer.py           # LLM summarization
-│   │   └── obsidian_exporter.py    # Obsidian Markdown export
-│   ├── migration/
-│   │   ├── category_mapping.py     # Old → new category mapping
-│   │   └── migrate.py              # Migration script
-│   ├── models/
-│   │   └── classifier/             # Saved model artifacts
-│   ├── db/
-│   │   ├── schema.sql              # Table definitions
-│   │   └── database.py             # DB connection and queries
-│   └── dashboard/
-│       ├── app.py                  # Streamlit entry point
-│       └── components/
-│           ├── timeseries.py       # Time-series chart
-│           └── paper_list.py       # Paper list / browser
-├── notebooks/
-│   ├── 01_data_migration.ipynb     # Phase 0: existing data migration
-│   └── 02_classifier_train.ipynb   # Classifier training and evaluation
-├── obsidian_vault/                 # Docker volume mount point
+│   │   └── Dockerfile
+│   └── streamlit/
+│       └── Dockerfile
 ├── config/
-│   └── settings.yaml               # API keys, paths, thresholds
-├── docs/
-│   ├── README.ja.md                # Japanese README
-│   ├── architecture.md             # Detailed architecture
-│   └── category_taxonomy.md        # Category definitions and guidelines
-├── CLAUDE.md
-└── requirements.txt
+│   └── settings.yaml           # arXiv categories, LLM provider, batch size
+├── data/
+│   ├── raw/                    # Raw JSON fetched from arXiv
+│   └── legacy/                 # Source data for Phase 0 migration
+├── src/
+│   ├── db/
+│   │   └── database.py         # All DB models and operations
+│   ├── pipeline/
+│   │   ├── main.py             # Pipeline entry point (collect→classify→summarize)
+│   │   ├── collector.py        # arXiv API fetching
+│   │   ├── classifier.py       # LLM zero-shot classification
+│   │   ├── summarizer.py       # LLM summarization
+│   │   ├── llm_client.py       # Multi-provider LLM abstraction
+│   │   └── paper_fetcher.py    # ar5iv full-text retrieval
+│   ├── dashboard/
+│   │   ├── app.py              # Top page (statistics overview)
+│   │   └── pages/
+│   │       ├── 1_Papers.py     # Paper list with filters
+│   │       └── 2_Detail.py     # Paper detail view
+│   ├── migration/
+│   │   └── init_db.py          # DB schema initialization
+│   └── utils/                  # Utility scripts (e.g. Redmine importer)
+├── notebooks/
+│   └── 01_data_migration.ipynb # Phase 0: legacy data migration
+├── requirements/
+│   ├── base.txt
+│   ├── pipeline.txt
+│   └── dashboard.txt
+└── docs/
+    ├── README.ja.md
+    ├── architecture.md
+    └── category_taxonomy.md
 ```
 
 ## Setup
@@ -162,44 +163,73 @@ AISecTracker/
 ### Prerequisites
 
 - Docker & Docker Compose
-- Obsidian (installed locally)
-- Claude API key or OpenAI API key
+- API key for at least one LLM provider (Claude / GPT / Gemini) — or a local Ollama instance
 
 ### Quick Start
 
+**1. Clone the repository**
 ```bash
-# 1. Clone the repository
 git clone https://github.com/your-org/AISecTracker.git
 cd AISecTracker
-
-# 2. Configure settings
-cp config/settings.yaml.example config/settings.yaml
-# Edit settings.yaml: add API keys and Obsidian Vault path
-
-# 3. Start all services
-docker compose up -d
-
-# 4. Open the dashboard
-# http://localhost
 ```
 
-### Initial Setup (data migration + classifier training)
+**2. Configure environment variables**
+```bash
+cp .env.example .env
+# Edit .env: set POSTGRES_PASSWORD, NGINX_USER, NGINX_PASSWORD, and your LLM API key
+```
+
+**3. Select LLM provider**
+
+Edit `config/settings.yaml` and set `llm.provider` to one of: `anthropic` / `openai` / `gemini` / `ollama`
+
+**4. Start all services**
+```bash
+docker compose up -d
+```
+
+**5. Initialize the database (first run only)**
+
+PostgreSQL が起動してから実行してください（手順4の直後）。
 
 ```bash
-# Place existing labeled data in data/legacy/, then:
-docker compose exec pipeline python src/migration/migrate.py
-
-# Train the classifier
-docker compose exec pipeline jupyter nbconvert --to notebook \
-  --execute notebooks/02_classifier_train.ipynb
+docker compose run --rm pipeline python -m src.migration.init_db
 ```
+
+**6. Open the dashboard**
+
+Navigate to http://localhost and enter the credentials set in `NGINX_USER` / `NGINX_PASSWORD`.
+
+### Run the pipeline (daily)
+
+```bash
+# Collect → Classify → Summarize
+docker compose run --rm pipeline python -m src.pipeline.main
+```
+
+By default this fetches papers from the past `days_back` days (configured in `config/settings.yaml`, default: 2).
+Duplicate papers are automatically skipped based on `arxiv_id`.
+
+#### Recommended: host cron (daily at 9:00 AM)
+
+```cron
+0 9 * * * cd /path/to/AISecTracker && docker compose run --rm pipeline python -m src.pipeline.main >> logs/pipeline.log 2>&1
+```
+
+#### Irregular operation: fetching papers from further back
+
+If you need to retrieve papers from more than `days_back` days ago (e.g. initial setup or gap recovery):
+
+1. Edit `config/settings.yaml` and set `arxiv.days_back` to the desired number of days
+2. Run the pipeline manually: `docker compose run --rm pipeline python -m src.pipeline.main`
+3. Restore `arxiv.days_back` to `2` after the run
 
 ## Development Roadmap
 
 ```
-Phase 0  Migrate existing 15,000 papers to the new 6-category taxonomy
-Phase 1  Train classifier on migrated data + implement core features
-Phase 2  Reading support (difficulty score, Q&A chat, etc.)
+Phase 0  Migrate existing papers to the new 6-category taxonomy
+Phase 1  LLM-based pipeline (collect → classify → summarize) + dashboard + Docker  ← current
+Phase 2  Reading support (difficulty score, Q&A chat, recommendations, etc.)
 Phase 3  Multi-source, citation network, community features
 ```
 

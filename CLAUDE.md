@@ -4,7 +4,7 @@ This file provides guidance for Claude Code when working in this repository.
 
 ## Project Overview
 
-**AISecTracker** automatically collects, classifies, and summarizes AI security papers from arXiv, exports them to a local Obsidian Vault, and visualizes research trends on a Streamlit dashboard. The primary goal is to help developers, researchers, and students read and understand AI security literature more effectively.
+**AISecTracker** automatically collects, classifies, and summarizes AI security papers from arXiv, and visualizes research trends on a Streamlit dashboard. The primary goal is to help developers, researchers, and students read and understand AI security literature more effectively.
 
 ## Tech Stack
 
@@ -14,11 +14,11 @@ This file provides guidance for Claude Code when working in this repository.
 | Database | PostgreSQL | Do not use SQLite |
 | ORM / Driver | SQLAlchemy + psycopg2-binary | |
 | Paper Collection | `arxiv` library | Rate limit: 3 sec/request |
-| Classifier | sentence-transformers + scikit-learn | Supervised; trained on 15,000 labeled papers |
-| LLM | Claude API (claude-sonnet-4-6) | Summarization and structured output |
-| Dashboard | Streamlit + Plotly | |
-| Infrastructure | Docker Compose + nginx | |
-| External Storage | Obsidian (local Vault) | Connected via Docker volume mount |
+| Full-text Fetch | `httpx` + `beautifulsoup4` | ar5iv HTML preferred; abstract fallback |
+| Classifier | LLM (zero-shot) | No ML training; use llm_client.py |
+| LLM | Claude / GPT / Gemini / Ollama | Provider selected via config/settings.yaml |
+| Dashboard | Streamlit + Plotly | Multi-page (app.py + pages/) |
+| Infrastructure | Docker Compose + nginx | nginx has HTTP Basic Auth |
 
 ## Category Taxonomy
 
@@ -85,65 +85,58 @@ See [docs/category_taxonomy.md](docs/category_taxonomy.md) for full guidelines.
 ### Module Responsibilities
 
 - `src/pipeline/collector.py` — arXiv API fetching only
-- `src/pipeline/classifier.py` — inference only (no training logic)
-- `src/pipeline/summarizer.py` — LLM API calls and structured output parsing
-- `src/pipeline/obsidian_exporter.py` — Markdown file generation
+- `src/pipeline/classifier.py` — LLM zero-shot classification via `llm_client.py`; no ML training logic
+- `src/pipeline/summarizer.py` — LLM API calls and structured output parsing via `llm_client.py`
+- `src/pipeline/llm_client.py` — multi-provider LLM abstraction (Anthropic / OpenAI / Gemini / Ollama)
+- `src/pipeline/paper_fetcher.py` — ar5iv full-text fetch; abstract fallback
 - `src/db/database.py` — all DB operations; do not write raw SQL in other modules
 - `src/migration/` — one-time migration scripts; do not touch after Phase 0
+- `src/utils/` — standalone utility scripts (e.g. data importers)
 
 ### General Rules
 
 - Use type hints throughout
-- Add `OBSIDIAN_VAULT_PATH` and all API keys to `config/settings.yaml`; never hardcode secrets
+- Store all API keys and configurable values in `config/settings.yaml` or `.env`; never hardcode secrets
 - Enforce a minimum 3-second interval between arXiv API requests
 - On LLM API failure, log the error and skip; do not retry silently
 - Use structured JSON output from the LLM; handle parse failures explicitly
+- Do not use `sentence-transformers` or `scikit-learn` for classification — the classifier uses LLM zero-shot only
 
-### Obsidian Markdown Format
+### LLM Provider Selection
 
-```markdown
----
-title: "Paper Title"
-arxiv_id: "2024.XXXXX"
-authors: ["Author 1", "Author 2"]
-published: "2024-01-15"
-primary_category: "Attacks"
-sub_category: "Poisoning"
-secondary_tags: ["LLM", "RAG"]
-difficulty: null  # implemented in Phase 2
----
+Provider is configured in `config/settings.yaml` under `llm.provider`:
 
-## Overview
-
-(LLM-generated summary in Japanese)
-
-## Key Contributions
-
--
-
-## Methodology
-
-## Experiments & Results
-
-## Links
-
-- [arXiv](https://arxiv.org/abs/XXXXX)
-- Implementation: (Papers with Code link — Phase 2)
+```yaml
+llm:
+  provider: anthropic   # anthropic | openai | gemini | ollama
+  model: claude-sonnet-4-6
+  max_tokens: 1024
+  # ollama_base_url: http://localhost:11434
 ```
+
+Required environment variables per provider:
+
+| Provider | Env var |
+|---------|---------|
+| `anthropic` | `ANTHROPIC_API_KEY` |
+| `openai` | `OPENAI_API_KEY` |
+| `gemini` | `GOOGLE_API_KEY` |
+| `ollama` | `OLLAMA_BASE_URL` (default: `http://localhost:11434`) |
 
 ### Docker / Infrastructure
 
 - The stack must start with a single `docker compose up -d`
 - PostgreSQL data must be persisted in a named volume
-- Obsidian Vault path is configured via the `OBSIDIAN_VAULT_PATH` environment variable in `docker-compose.yml`
+- nginx uses HTTP Basic Auth; credentials are set via `NGINX_USER` and `NGINX_PASSWORD` in `.env`
+- There is no Obsidian volume mount — summaries are stored in PostgreSQL only
 - Keep local and server deployments compatible; do not introduce local-only assumptions
 
 ## Development Phases
 
 | Phase | Scope |
 |-------|-------|
-| Phase 0 | Migrate 15,000 existing papers from old 90-category taxonomy to new 6-category taxonomy |
-| Phase 1 *(current)* | Core pipeline (collect → classify → summarize → export) + Streamlit dashboard + Docker |
+| Phase 0 | Migrate existing papers from old 90-category taxonomy to new 6-category taxonomy |
+| Phase 1 *(current)* | Core pipeline (collect → classify → summarize) + Streamlit dashboard + Docker |
 | Phase 2 | Reading support: difficulty score, prerequisites, glossary, RAG Q&A, recommendations |
 | Phase 3 | Multi-source, citation network, community features |
 

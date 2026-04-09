@@ -1,0 +1,39 @@
+# Environment
+.env
+*.env
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+dist/
+build/
+
+# Data (raw downloads — not committed)
+data/raw/*.json
+
+# Trained model artifacts (large binary files)
+src/models/classifier/*.pkl
+src/models/classifier/*.joblib
+
+# Notebooks output
+notebooks/.ipynb_checkpoints/
+
+# IDE
+.vscode/
+.idea/
+
+# Local development overrides (do not commit)
+docker-compose.override.yml
+
+# VSCode auto-generated files (do not use)
+compose.yaml
+compose.debug.yaml
+Dockerfile
+requirements.txt
+
+# OS
+.DS_Store
+Thumbs.db

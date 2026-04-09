@@ -1,0 +1,21 @@
+arxiv:
+  categories:
+    - cs.CR   # Cryptography and Security
+    - cs.LG   # Machine Learning
+    - cs.CV   # Computer Vision
+    - cs.AI   # Artificial Intelligence
+    - cs.CL   # Computation and Language
+  max_results_per_query: 100
+  request_interval_seconds: 3
+  days_back: 7   # fetch papers submitted within this many days (2 recommended due to arXiv indexing lag)
+
+
+llm:
+  # provider: "anthropic" | "openai" | "gemini" | "ollama"
+  provider: openai
+  model: gpt-4o
+  max_tokens: 2048
+  # ollama_base_url: http://localhost:11434  # only for ollama
+
+pipeline:
+  batch_size: 50
