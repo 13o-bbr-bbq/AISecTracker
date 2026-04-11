@@ -23,9 +23,15 @@ from sqlalchemy import (
     create_engine,
     func,
     select,
+    text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Session, relationship, sessionmaker
+
+# Pipeline run status constants
+PIPELINE_STATUS_RUNNING = "running"
+PIPELINE_STATUS_COMPLETED = "completed"
+PIPELINE_STATUS_FAILED = "failed"
 
 # ---------------------------------------------------------------------------
 # Engine / Session
@@ -72,6 +78,8 @@ class Paper(Base):
     source = Column(String, default="arxiv")
     raw_data = Column(JSONB)
     created_at = Column(DateTime, default=datetime.utcnow)
+    filtered_out = Column(Boolean, default=False, nullable=False)
+    filter_reason = Column(Text, nullable=True)
 
     classification = relationship(
         "Classification", back_populates="paper", uselist=False
@@ -110,14 +118,79 @@ class Summary(Base):
     paper = relationship("Paper", back_populates="summary")
 
 
+class KeywordFilter(Base):
+    __tablename__ = "keyword_filters"
+
+    id = Column(Integer, primary_key=True)
+    keyword = Column(Text, unique=True, nullable=False)
+    enabled = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class PipelineRun(Base):
+    __tablename__ = "pipeline_runs"
+
+    id = Column(Integer, primary_key=True)
+    status = Column(String, nullable=False, default=PIPELINE_STATUS_RUNNING)
+    days_back = Column(Integer, nullable=False)
+    started_at = Column(DateTime, default=datetime.utcnow)
+    finished_at = Column(DateTime, nullable=True)
+    error_message = Column(Text, nullable=True)
+    collected_count = Column(Integer, nullable=True)
+    classified_count = Column(Integer, nullable=True)
+    summarized_count = Column(Integer, nullable=True)
+
+
 # ---------------------------------------------------------------------------
 # Schema management
 # ---------------------------------------------------------------------------
 
 
+_DEFAULT_KEYWORDS: list[str] = [
+    "attack", "adversarial", "poison", "inject", "extraction",
+    "jailbreak", "backdoor", "deepfake", "watermark", "privacy",
+    "robustness", "defense", "detection", "malware", "vulnerability",
+    "security", "red-team", "hallucination", "evasion", "bypass",
+    "fingerprint", "unlearning", "membership inference", "model inversion",
+    "federated", "differential privacy", "safety", "threat", "exploit",
+    "steganography", "prompt",
+]
+
+
 def create_tables() -> None:
     """Create all tables if they do not exist."""
     Base.metadata.create_all(get_engine())
+
+
+def migrate_tables() -> None:
+    """Apply incremental schema changes to existing tables.
+
+    Safe to call on every startup — uses ADD COLUMN IF NOT EXISTS so it is
+    idempotent.  Also seeds keyword_filters with defaults on first run.
+    """
+    create_tables()
+    engine = get_engine()
+    with engine.connect() as conn:
+        conn.execute(
+            text(
+                "ALTER TABLE papers "
+                "ADD COLUMN IF NOT EXISTS filtered_out BOOLEAN NOT NULL DEFAULT FALSE"
+            )
+        )
+        conn.execute(
+            text(
+                "ALTER TABLE papers "
+                "ADD COLUMN IF NOT EXISTS filter_reason TEXT"
+            )
+        )
+        conn.commit()
+
+    # Seed default keywords (skip if any already exist)
+    with Session(engine) as session:
+        if session.execute(select(func.count(KeywordFilter.id))).scalar_one() == 0:
+            for kw in _DEFAULT_KEYWORDS:
+                session.add(KeywordFilter(keyword=kw))
+            session.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -134,8 +207,14 @@ def upsert_paper(
     published_at: Optional[date],
     updated_at: Optional[date],
     raw_data: dict,
+    filtered_out: bool = False,
+    filter_reason: Optional[str] = None,
 ) -> Paper:
-    """Insert a new paper or return the existing one (deduplicated by arxiv_id)."""
+    """Insert a new paper or return the existing one (deduplicated by arxiv_id).
+
+    For existing papers the filtered_out / filter_reason fields are NOT updated
+    so that manual unfilter decisions are preserved.
+    """
     paper = session.execute(
         select(Paper).where(Paper.arxiv_id == arxiv_id)
     ).scalar_one_or_none()
@@ -149,6 +228,8 @@ def upsert_paper(
             published_at=published_at,
             updated_at=updated_at,
             raw_data=raw_data,
+            filtered_out=filtered_out,
+            filter_reason=filter_reason,
         )
         session.add(paper)
         session.flush()
@@ -157,23 +238,25 @@ def upsert_paper(
 
 
 def get_unclassified_papers(session: Session, limit: int = 50) -> list[Paper]:
-    """Return papers that have no classification record yet."""
+    """Return papers that have no classification record yet, excluding filtered-out papers."""
     stmt = (
         select(Paper)
         .outerjoin(Classification, Paper.id == Classification.paper_id)
         .where(Classification.id.is_(None))
+        .where(Paper.filtered_out == False)  # noqa: E712
         .limit(limit)
     )
     return list(session.execute(stmt).scalars())
 
 
 def get_unsummarized_papers(session: Session, limit: int = 50) -> list[Paper]:
-    """Return classified papers that have no summary yet."""
+    """Return classified papers that have no summary yet, excluding filtered-out papers."""
     stmt = (
         select(Paper)
         .join(Classification, Paper.id == Classification.paper_id)
         .outerjoin(Summary, Paper.id == Summary.paper_id)
         .where(Summary.id.is_(None))
+        .where(Paper.filtered_out == False)  # noqa: E712
         .limit(limit)
     )
     return list(session.execute(stmt).scalars())
@@ -263,3 +346,138 @@ def count_papers_by_month(session: Session) -> list[dict]:
         .order_by("month")
     ).all()
     return [{"month": r.month, "count": r.count} for r in rows]
+
+
+# ---------------------------------------------------------------------------
+# Pipeline run operations
+# ---------------------------------------------------------------------------
+
+
+def create_pipeline_run(session: Session, days_back: int) -> PipelineRun:
+    """Insert a new pipeline run record with status=running."""
+    run = PipelineRun(
+        status=PIPELINE_STATUS_RUNNING,
+        days_back=days_back,
+        started_at=datetime.utcnow(),
+    )
+    session.add(run)
+    session.commit()
+    return run
+
+
+def update_pipeline_run(session: Session, run_id: int, **kwargs) -> None:
+    """Update fields on an existing pipeline run record."""
+    run = session.get(PipelineRun, run_id)
+    if run is None:
+        return
+    for key, value in kwargs.items():
+        setattr(run, key, value)
+    session.commit()
+
+
+def get_latest_pipeline_run(session: Session) -> Optional[PipelineRun]:
+    """Return the most recently started pipeline run, or None."""
+    return session.execute(
+        select(PipelineRun).order_by(PipelineRun.started_at.desc()).limit(1)
+    ).scalar_one_or_none()
+
+
+def get_pipeline_runs(session: Session, limit: int = 10) -> list[PipelineRun]:
+    """Return the N most recently started pipeline runs."""
+    return list(
+        session.execute(
+            select(PipelineRun).order_by(PipelineRun.started_at.desc()).limit(limit)
+        ).scalars()
+    )
+
+
+# ---------------------------------------------------------------------------
+# Keyword filter operations
+# ---------------------------------------------------------------------------
+
+
+def get_all_keywords(session: Session) -> list[KeywordFilter]:
+    """Return all keyword filter records ordered by keyword."""
+    return list(
+        session.execute(
+            select(KeywordFilter).order_by(KeywordFilter.keyword)
+        ).scalars()
+    )
+
+
+def get_active_keywords(session: Session) -> list[str]:
+    """Return enabled keyword strings (lowercase) for use in filtering."""
+    rows = session.execute(
+        select(KeywordFilter.keyword).where(KeywordFilter.enabled == True)  # noqa: E712
+    ).scalars()
+    return [kw.lower() for kw in rows]
+
+
+def add_keyword(session: Session, keyword: str) -> Optional[KeywordFilter]:
+    """Add a new keyword. Returns None if it already exists."""
+    kw = keyword.strip().lower()
+    existing = session.execute(
+        select(KeywordFilter).where(KeywordFilter.keyword == kw)
+    ).scalar_one_or_none()
+    if existing:
+        return None
+    obj = KeywordFilter(keyword=kw)
+    session.add(obj)
+    session.commit()
+    return obj
+
+
+def remove_keyword(session: Session, keyword_id: int) -> None:
+    """Delete a keyword filter record by id."""
+    obj = session.get(KeywordFilter, keyword_id)
+    if obj:
+        session.delete(obj)
+        session.commit()
+
+
+def toggle_keyword(session: Session, keyword_id: int) -> bool:
+    """Toggle enabled/disabled. Returns the new enabled state."""
+    obj = session.get(KeywordFilter, keyword_id)
+    if obj is None:
+        return False
+    obj.enabled = not obj.enabled
+    session.commit()
+    return obj.enabled
+
+
+# ---------------------------------------------------------------------------
+# Filtered paper operations
+# ---------------------------------------------------------------------------
+
+
+def get_filtered_papers(
+    session: Session,
+    limit: int = 200,
+    offset: int = 0,
+) -> list[Paper]:
+    """Return papers that were excluded by the keyword filter."""
+    return list(
+        session.execute(
+            select(Paper)
+            .where(Paper.filtered_out == True)  # noqa: E712
+            .order_by(Paper.published_at.desc())
+            .offset(offset)
+            .limit(limit)
+        ).scalars()
+    )
+
+
+def count_filtered_papers(session: Session) -> int:
+    """Return total count of filtered-out papers."""
+    return session.execute(
+        select(func.count(Paper.id)).where(Paper.filtered_out == True)  # noqa: E712
+    ).scalar_one()
+
+
+def unfilter_paper(session: Session, paper_id: int) -> None:
+    """Clear filtered_out flag so the paper enters the classify/summarize pipeline."""
+    paper = session.get(Paper, paper_id)
+    if paper:
+        paper.filtered_out = False
+        paper.filter_reason = None
+        session.commit()

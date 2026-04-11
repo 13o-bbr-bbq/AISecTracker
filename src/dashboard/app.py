@@ -9,9 +9,12 @@ from src.db.database import (
     Classification,
     count_papers_by_category,
     count_papers_by_month,
+    migrate_tables,
     get_session,
 )
 from sqlalchemy import func, select
+
+migrate_tables()
 
 st.set_page_config(
     page_title="AISecTracker",

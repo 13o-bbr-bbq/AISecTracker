@@ -31,8 +31,6 @@ docker-compose.override.yml
 # VSCode auto-generated files (do not use)
 compose.yaml
 compose.debug.yaml
-Dockerfile
-requirements.txt
 
 # OS
 .DS_Store
