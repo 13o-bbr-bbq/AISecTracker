@@ -8,8 +8,17 @@ from src.db.database import (
     count_filtered_papers,
     get_filtered_papers,
     get_session,
+    migrate_tables,
     unfilter_paper,
 )
+
+
+@st.cache_resource
+def _init_db() -> None:
+    migrate_tables()
+
+
+_init_db()
 
 st.set_page_config(page_title="Filtered Papers — AISecTracker", page_icon="🔒", layout="wide")
 st.title("🚫 Filtered Papers")

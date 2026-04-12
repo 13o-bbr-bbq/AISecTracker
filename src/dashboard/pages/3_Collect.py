@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Optional
 
 import streamlit as st
 
@@ -20,8 +21,17 @@ from src.db.database import (
     create_pipeline_run,
     get_pipeline_runs,
     get_session,
+    migrate_tables,
     update_pipeline_run,
 )
+
+
+@st.cache_resource
+def _init_db() -> None:
+    migrate_tables()
+
+
+_init_db()
 
 st.set_page_config(page_title="Collect — AISecTracker", page_icon="🔒", layout="wide")
 st.title("📥 Collect Papers")
@@ -29,10 +39,15 @@ st.title("📥 Collect Papers")
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
-def _start_pipeline(days_back: int) -> int:
-    """Create a DB run record and spawn the pipeline subprocess. Returns run_id."""
+def _start_pipeline(days_back: int) -> Optional[int]:
+    """Create a DB run record and spawn the pipeline subprocess.
+
+    Returns the run_id, or None if another pipeline is already running.
+    """
     with get_session() as session:
         run = create_pipeline_run(session, days_back=days_back)
+        if run is None:
+            return None
         run_id = run.id
 
     subprocess.Popen(
@@ -82,7 +97,9 @@ with st.form("collect_form"):
     )
 
 if submitted and not is_running:
-    _start_pipeline(days_back)
+    run_id = _start_pipeline(days_back)
+    if run_id is None:
+        st.warning("A pipeline run is already in progress. Please wait for it to finish.")
     st.rerun()
 
 # --------------------------------------------------------------------------- #

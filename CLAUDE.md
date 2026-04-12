@@ -84,14 +84,56 @@ See [docs/category_taxonomy.md](docs/category_taxonomy.md) for full guidelines.
 
 ### Module Responsibilities
 
-- `src/pipeline/collector.py` — arXiv API fetching only
-- `src/pipeline/classifier.py` — LLM zero-shot classification via `llm_client.py`; no ML training logic
-- `src/pipeline/summarizer.py` — LLM API calls and structured output parsing via `llm_client.py`
+- `src/pipeline/collector.py` — arXiv API fetching + keyword filter; saves all papers to DB with `filtered_out` flag
+- `src/pipeline/classifier.py` — LLM zero-shot classification via `llm_client.py`; skips `filtered_out=True` papers; no ML training logic
+- `src/pipeline/summarizer.py` — LLM API calls and structured output parsing via `llm_client.py`; skips `filtered_out=True` papers
 - `src/pipeline/llm_client.py` — multi-provider LLM abstraction (Anthropic / OpenAI / Gemini / Ollama)
 - `src/pipeline/paper_fetcher.py` — ar5iv full-text fetch; abstract fallback
+- `src/pipeline/main.py` — pipeline entry point; accepts `--days-back N` and `--run-id ID` CLI args; updates `pipeline_runs` table
 - `src/db/database.py` — all DB operations; do not write raw SQL in other modules
 - `src/migration/` — one-time migration scripts; do not touch after Phase 0
 - `src/utils/` — standalone utility scripts (e.g. data importers)
+
+### Dashboard Pages
+
+| File | URL | Description |
+|------|-----|-------------|
+| `src/dashboard/app.py` | `/` | Statistics overview (metrics + charts) |
+| `src/dashboard/pages/1_Papers.py` | `/Papers` | Paper list with category/keyword filters |
+| `src/dashboard/pages/2_Detail.py` | `/Detail` | Individual paper detail view |
+| `src/dashboard/pages/3_Collect.py` | `/Collect` | Trigger pipeline from dashboard (days_back slider + run history) |
+| `src/dashboard/pages/4_Settings.py` | `/Settings` | Keyword filter management (add/enable/disable/delete) |
+| `src/dashboard/pages/5_Filtered.py` | `/Filtered_Papers` | Review papers excluded by keyword filter; move to active |
+
+### Database Schema
+
+| Table | Key Columns | Notes |
+|-------|------------|-------|
+| `papers` | `arxiv_id`, `filtered_out`, `filter_reason` | `filtered_out=True` skips classify/summarize |
+| `classifications` | `paper_id`, `primary_category`, `sub_category`, `confidence`, `needs_review` | `needs_review=True` if confidence < 0.80 |
+| `summaries` | `paper_id`, `overview`, `contributions`, `methodology`, `results` | Japanese structured summary |
+| `keyword_filters` | `keyword`, `enabled` | Managed from Settings page; seeded with 31 defaults on first run |
+| `pipeline_runs` | `status`, `days_back`, `collected_count`, `classified_count`, `summarized_count` | Tracks pipeline execution triggered from dashboard |
+
+### Schema Management
+
+- Call `migrate_tables()` (not `create_tables()`) on application startup — it runs `CREATE TABLE IF NOT EXISTS` for new tables and `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` for new columns on existing tables, then seeds `keyword_filters` defaults if empty.
+- Do not use raw `ALTER TABLE` in application code outside of `migrate_tables()`.
+
+### Keyword Filter
+
+- Papers are filtered in `collector.py` after fetching, before insert.
+- `cs.CR` (Cryptography and Security) always bypasses the keyword filter.
+- Papers with no matching keyword → `filtered_out=True`, `filter_reason="No matching security keywords"`.
+- Existing papers already in DB are never overwritten by the filter (manual unfilter decisions are preserved).
+- Keywords are case-insensitive; matched against `title + abstract`.
+
+### Pipeline Execution
+
+- The pipeline is **not** started automatically on container startup.
+- It is triggered from the **Collect** page (`/Collect`) in the dashboard.
+- Internally, the dashboard calls `subprocess.Popen(["python", "-m", "src.pipeline.main", "--days-back", N, "--run-id", ID])`.
+- To run manually: `docker compose exec streamlit python -m src.pipeline.main --days-back 7`
 
 ### General Rules
 
@@ -101,6 +143,7 @@ See [docs/category_taxonomy.md](docs/category_taxonomy.md) for full guidelines.
 - On LLM API failure, log the error and skip; do not retry silently
 - Use structured JSON output from the LLM; handle parse failures explicitly
 - Do not use `sentence-transformers` or `scikit-learn` for classification — the classifier uses LLM zero-shot only
+- Dashboard language is **English** (paper titles, authors, and abstracts remain in their original language as fetched from arXiv)
 
 ### LLM Provider Selection
 
@@ -128,8 +171,18 @@ Required environment variables per provider:
 - The stack must start with a single `docker compose up -d`
 - PostgreSQL data must be persisted in a named volume
 - nginx uses HTTP Basic Auth; credentials are set via `NGINX_USER` and `NGINX_PASSWORD` in `.env`
+- The `streamlit` service requires `env_file: .env` to receive LLM API keys
+- `PYTHONPATH=/app` must be set in the `streamlit` service environment so `src.*` imports resolve correctly
 - There is no Obsidian volume mount — summaries are stored in PostgreSQL only
 - Keep local and server deployments compatible; do not introduce local-only assumptions
+- `docker-compose.override.yml` is used for local development only (e.g. exposing PostgreSQL on port 5433); do not commit production settings there
+
+### arXiv API Attribution
+
+Per arXiv API terms of use, the dashboard must display:
+> "Thank you to arXiv for use of its open access interoperability."
+
+This is rendered in the footer of `app.py`. Do not use arXiv's name or logo in ways that imply endorsement.
 
 ## Development Phases
 

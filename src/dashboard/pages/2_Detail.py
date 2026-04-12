@@ -5,7 +5,15 @@ from __future__ import annotations
 import streamlit as st
 from sqlalchemy import select
 
-from src.db.database import Classification, Paper, Summary, get_session
+from src.db.database import Classification, Paper, Summary, get_session, migrate_tables
+
+
+@st.cache_resource
+def _init_db() -> None:
+    migrate_tables()
+
+
+_init_db()
 
 st.set_page_config(page_title="Paper Detail — AISecTracker", layout="wide")
 

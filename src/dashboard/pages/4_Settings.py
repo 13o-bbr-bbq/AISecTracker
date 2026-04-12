@@ -8,9 +8,18 @@ from src.db.database import (
     add_keyword,
     get_all_keywords,
     get_session,
+    migrate_tables,
     remove_keyword,
     toggle_keyword,
 )
+
+
+@st.cache_resource
+def _init_db() -> None:
+    migrate_tables()
+
+
+_init_db()
 
 st.set_page_config(page_title="Settings — AISecTracker", page_icon="🔒", layout="wide")
 st.title("⚙️ Settings")
@@ -30,7 +39,7 @@ st.divider()
 
 # --- Add keyword ---
 with st.form("add_keyword_form", clear_on_submit=True):
-    col_input, col_btn = st.columns([4, 1])
+    col_input, col_btn = st.columns([4, 1], vertical_alignment="bottom")
     new_kw = col_input.text_input("New keyword", placeholder="e.g. adversarial")
     submitted = col_btn.form_submit_button("Add", type="primary")
 

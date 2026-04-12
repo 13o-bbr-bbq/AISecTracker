@@ -18,6 +18,7 @@ services:
     build:
       context: .
       dockerfile: docker/streamlit/Dockerfile
+    env_file: .env
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-aisectracker}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-aisectracker}
       PYTHONPATH: /app
