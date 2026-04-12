@@ -84,7 +84,7 @@ def fetch_papers(
     categories: list[str],
     max_results: int = 100,
     days_back: Optional[int] = None,
-) -> list[dict]:
+) -> list[str]:
     """Fetch papers from arXiv and persist them to DB.
 
     Args:
@@ -95,7 +95,7 @@ def fetch_papers(
                    API HTTP 500 errors caused by submittedDate in search queries.
 
     Returns:
-        List of raw paper dicts that were newly inserted (including filtered-out ones).
+        List of arxiv_ids that were newly inserted (including filtered-out ones).
     """
     from datetime import timedelta, timezone
 
@@ -109,7 +109,7 @@ def fetch_papers(
         keywords = get_active_keywords(session)
     logger.info("Keyword filter: %d active keywords", len(keywords))
 
-    newly_inserted: list[dict] = []
+    newly_inserted_ids: set[str] = set()  # deduplicate across categories
 
     for category in categories:
         logger.info("Fetching category=%s max_results=%d", category, max_results)
@@ -159,7 +159,7 @@ def fetch_papers(
                 if not passes:
                     kw_filtered += 1
 
-                paper = upsert_paper(
+                _, is_new = upsert_paper(
                     session=session,
                     arxiv_id=arxiv_id,
                     title=raw["title"],
@@ -172,10 +172,8 @@ def fetch_papers(
                     filter_reason=reason,
                 )
 
-                if paper.created_at and (
-                    datetime.now(timezone.utc).replace(tzinfo=None) - paper.created_at
-                ).total_seconds() < 5:
-                    newly_inserted.append(raw)
+                if is_new and arxiv_id not in newly_inserted_ids:
+                    newly_inserted_ids.add(arxiv_id)
 
             session.commit()
 
@@ -185,8 +183,8 @@ def fetch_papers(
             len(results),
             date_skipped,
             kw_filtered,
-            len(newly_inserted),
+            len(newly_inserted_ids),
         )
         time.sleep(_REQUEST_INTERVAL)
 
-    return newly_inserted
+    return list(newly_inserted_ids)

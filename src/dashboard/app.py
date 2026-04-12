@@ -14,7 +14,13 @@ from src.db.database import (
 )
 from sqlalchemy import func, select
 
-migrate_tables()
+
+@st.cache_resource
+def _init_db() -> None:
+    migrate_tables()
+
+
+_init_db()
 
 st.set_page_config(
     page_title="AISecTracker",
@@ -89,3 +95,9 @@ with right:
         st.plotly_chart(fig2, use_container_width=True)
     else:
         st.info("No data yet.")
+
+st.divider()
+st.caption(
+    "Thank you to [arXiv](https://arxiv.org) for use of its open access interoperability. "
+    "This service uses the arXiv API but is not endorsed or affiliated with arXiv."
+)

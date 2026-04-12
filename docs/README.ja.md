@@ -1,55 +1,33 @@
+[English](../README.md) | [日本語](README.ja.md)
+
+![Release](https://img.shields.io/badge/release-2026.04-blue)
+![License](https://img.shields.io/badge/License-MIT-%23326ce5)
+![Python](https://img.shields.io/badge/Python-3.12-ffdd54)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-%23336791)
+![Docker](https://img.shields.io/badge/Docker-%230db7ed)
+![nginx](https://img.shields.io/badge/nginx-1.27-%23009639)
+![Streamlit](https://img.shields.io/badge/Streamlit-1.41-%23FF4B4B)
+
 # AISecTracker
 
-**[English README](../README.md)**
-
-**AISecTracker** は、AIセキュリティ分野の論文をarXivから自動収集・分類・要約し、Streamlitダッシュボードで研究動向を可視化するナレッジ管理ツールです。  
+AISecTracker は、AIセキュリティ分野の論文をarXivから自動収集・分類・要約し、Streamlitダッシュボードで研究動向を可視化する**ナレッジ管理ツール**です。
 
 > 開発者・研究者・学生がAIセキュリティの知識を深め、論文読解をスムーズに行えることを目的としています。
 
 ---
 
-## 機能一覧（フェーズ1）
+## 概要
 
-- **論文収集** — arXiv APIでAIセキュリティ関連論文・メタデータを自動取得
-- **LLM分類** — 学習不要なゼロショット分類（Claude / GPT / Gemini / Ollama 対応）
-- **LLM要約** — ar5iv HTMLの全文またはアブストラクトをもとに構造化された日本語要約を生成
-- **研究動向の可視化** — カテゴリ別・月別の論文数をグラフで表示
-- **ダッシュボード** — 多ページ構成のStreamlit UI（一覧 → 詳細）でカテゴリ・キーワード絞り込みが可能
-- **Basic認証** — nginxによるHTTP Basic認証でダッシュボードを保護
+AISecTracker は **収集 → 分類 → 要約** の3ステージパイプラインをダッシュボードから直接起動します。arXivから論文を取得し、設定可能なキーワードでフィルタリングした後、LLMによるゼロショット推論で6カテゴリのAIセキュリティ分類体系に分類し、構造化された日本語サマリを生成します。
 
----
-
-## マイルストーン
-
-### フェーズ1 — コア機能（現フェーズ）
-
-- [x] arXiv API論文収集・メタデータ取得
-- [x] LLMゼロショット分類器（学習不要）
-- [x] LLM要約生成（ar5iv全文 + アブストラクトフォールバック）
-- [x] 複数LLMプロバイダー対応（Claude / GPT / Gemini / Ollama）
-- [x] PostgreSQLへの論文・分類・要約の保存
-- [x] カテゴリ別時系列折れ線グラフ（Plotly）
-- [x] 多ページStreamlitダッシュボード（一覧 → 詳細）
-- [x] Docker Compose + nginx（Basic認証付き）
-
-### フェーズ2 — 読解サポート強化
-
-- [ ] 難易度スコア（初心者 / 中級者 / 上級者）
-- [ ] 前提知識リスト（先に読むべき論文・概念）
-- [ ] 専門用語インライングロッサリー
-- [ ] 攻撃・防御対応マップ
-- [ ] RAGベースの論文Q&Aチャット
-- [ ] 類似論文レコメンド
-- [ ] Papers with Code連携（実装リポジトリリンク）
-- [ ] カテゴリ別学習ロードマップ
-
-### フェーズ3 — 拡張・コミュニティ
-
-- [ ] 複数ソース対応（USENIX・IEEE・ACM・NeurIPS 等）
-- [ ] 論文引用ネットワークのグラフ可視化
-- [ ] 新着論文アラート（キーワード・著者・組織指定）
-- [ ] 週次ダイジェスト自動生成
-- [ ] チーム向け論文ディスカッション・アノテーション
+| 機能 | 説明 |
+|:-----|:-----|
+| **論文収集** | arXiv APIで論文・メタデータを取得。取得対象期間（days_back）を指定可能 |
+| **キーワードプレフィルタ** | LLM処理前に非セキュリティ論文を除外。`cs.CR` は常にフィルタをバイパス |
+| **LLM分類** | 設定したLLMプロバイダー（Claude / GPT / Gemini / Ollama）によるゼロショット分類 |
+| **LLM要約** | ar5iv HTMLの全文またはアブストラクトをもとに構造化日本語サマリを生成 |
+| **ダッシュボード** | 一覧・詳細・パイプライン操作・キーワード設定・フィルタ済み論文レビューの多ページUI |
+| **Basic認証** | nginxによるHTTP Basic認証でダッシュボードを保護 |
 
 ---
 
@@ -59,30 +37,48 @@
 arXiv API
     │
     ▼
-┌────────────────────────────────────────────────┐
-│  Docker Compose                                │
-│                                                │
-│  ┌──────────┐    ┌──────────────────────────┐  │
-│  │  nginx   │───▶│  Streamlitダッシュボード  │  │
-│  │ (プロキシ│    │  - 概要（グラフ）         │  │
-│  │ +Basic認証)   │  - 論文一覧（フィルタ付き）│  │
-│  └──────────┘    │  - 論文詳細（要約全文）   │  │
-│                  └────────────┬─────────────┘  │
-│                               │                │
-│                  ┌────────────▼─────────────┐  │
-│                  │      PostgreSQL           │  │
-│                  │  papers / classifications │  │
-│                  │  summaries               │  │
-│                  └────────────┬─────────────┘  │
-│                               │                │
-│  ┌────────────────────────────▼─────────────┐  │
-│  │  パイプライン（バッチ処理）               │  │
-│  │  収集 → 分類 → 要約                      │  │
-│  └──────────────────────────────────────────┘  │
-└────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────┐
+│  Docker Compose                                             │
+│                                                             │
+│  ┌──────────┐    ┌───────────────────────────────────────┐  │
+│  │  nginx   │───▶│  Streamlit ダッシュボード              │  │
+│  │ (プロキシ│    │  ┌─────────────────────────────────┐  │  │
+│  │ +Basic認証)   │  │  概要・論文・詳細               │  │  │
+│  └──────────┘    │  │  収集・設定・フィルタ済み論文    │  │  │
+│                  │  └─────────────────────────────────┘  │  │
+│                  │                                        │  │
+│                  │  パイプライン（オンデマンドのサブプロセス）│  │
+│                  │  ┌─────────────────────────────────┐  │  │
+│                  │  │  collector                       │  │  │
+│                  │  │    ↓ キーワードフィルタ           │  │  │
+│                  │  │  classifier（LLMゼロショット）    │  │  │
+│                  │  │    ↓                             │  │  │
+│                  │  │  summarizer（LLM + ar5iv）        │  │  │
+│                  │  └─────────────────────────────────┘  │  │
+│                  └──────────────┬────────────────────────┘  │
+│                                 │                           │
+│                  ┌──────────────▼────────────────────────┐  │
+│                  │  PostgreSQL                            │  │
+│                  │  papers · classifications · summaries  │  │
+│                  │  keyword_filters · pipeline_runs       │  │
+│                  └───────────────────────────────────────┘  │
+└─────────────────────────────────────────────────────────────┘
 
 LLM API（Claude / GPT / Gemini / Ollama）──▶ 分類・要約
 ```
+
+---
+
+## ダッシュボードページ
+
+| ページ | URL | 説明 |
+|--------|-----|------|
+| **🔒 Overview** | `/` | 総論文数・今月の論文数・要レビュー件数のメトリクスとトレンドグラフ |
+| **📄 Papers** | `/Papers` | カテゴリ・キーワードフィルタ付き論文一覧。arXivアブストラクトを表示 |
+| **🔍 Detail** | `/Detail` | 論文詳細 — 分類・タグ・著者・構造化サマリ・アブストラクト |
+| **📥 Collect** | `/Collect` | days_backを指定してパイプラインを起動。実行履歴を表示 |
+| **⚙️ Settings** | `/Settings` | キーワードフィルタの追加・有効化・無効化・削除 |
+| **🚫 Filtered Papers** | `/Filtered_Papers` | キーワードフィルタで除外された論文の一覧。手動でアクティブに移動可能 |
 
 ---
 
@@ -105,17 +101,17 @@ LLM API（Claude / GPT / Gemini / Ollama）──▶ 分類・要約
 
 ## 技術スタック
 
-| レイヤー | 技術 | 備考 |
-|---------|------|------|
-| 言語 | Python 3.12 | |
-| DB | PostgreSQL | |
-| ORM/ドライバ | SQLAlchemy + psycopg2-binary | |
-| 論文収集 | `arxiv` ライブラリ | リクエスト間隔: 3秒 |
-| 全文取得 | `httpx` + `beautifulsoup4` | ar5iv HTML優先・アブストラクトフォールバック |
-| 分類器 | LLM（ゼロショット） | 学習不要 |
-| LLM | Claude / GPT / Gemini / Ollama | settings.yaml でプロバイダー切替 |
-| ダッシュボード | Streamlit + Plotly | 多ページ構成 |
-| インフラ | Docker Compose + nginx | Basic認証付き |
+| カテゴリ | 技術 |
+|---------|------|
+| 言語 | Python 3.12 |
+| DB | PostgreSQL 16 |
+| ORM / ドライバ | SQLAlchemy + psycopg2-binary |
+| 論文収集 | `arxiv` ライブラリ — リクエスト間隔: 3秒 |
+| 全文取得 | `httpx` + `beautifulsoup4` — ar5iv HTML優先・アブストラクトフォールバック |
+| 分類器 | LLMゼロショット — 学習不要 |
+| LLM | Claude / GPT / Gemini / Ollama — `settings.yaml` でプロバイダー切替 |
+| ダッシュボード | Streamlit 1.41 + Plotly |
+| インフラ | Docker Compose + nginx — Basic認証付き |
 
 ---
 
@@ -124,48 +120,46 @@ LLM API（Claude / GPT / Gemini / Ollama）──▶ 分類・要約
 ```
 AISecTracker/
 ├── docker-compose.yml
+├── docker-compose.override.yml   # ローカル開発用オーバーライド（例: PostgreSQLポート公開）
 ├── docker/
 │   ├── nginx/
 │   │   ├── Dockerfile
-│   │   ├── nginx.conf          # Basic認証 + リバースプロキシ
-│   │   └── entrypoint.sh       # 起動時に .htpasswd を生成
-│   ├── pipeline/
-│   │   └── Dockerfile
+│   │   ├── nginx.conf            # Basic認証 + リバースプロキシ
+│   │   └── entrypoint.sh         # 起動時に .htpasswd を生成
 │   └── streamlit/
-│       └── Dockerfile
+│       └── Dockerfile            # ダッシュボードとパイプラインの依存を両方含む
 ├── config/
-│   └── settings.yaml           # arXivカテゴリ・LLMプロバイダー・バッチサイズ等
+│   └── settings.yaml             # arXivカテゴリ・LLMプロバイダー・バッチサイズ等
 ├── data/
-│   ├── raw/                    # arXivから取得した生JSONデータ
-│   └── legacy/                 # フェーズ0移行用の既存データ
+│   └── raw/                      # arXivから取得した生JSONデータ
 ├── src/
 │   ├── db/
-│   │   └── database.py         # 全DBモデルと操作
+│   │   └── database.py           # 全DBモデルと操作
 │   ├── pipeline/
-│   │   ├── main.py             # パイプラインエントリポイント
-│   │   ├── collector.py        # arXiv API収集
-│   │   ├── classifier.py       # LLMゼロショット分類
-│   │   ├── summarizer.py       # LLM要約生成
-│   │   ├── llm_client.py       # 複数プロバイダー対応LLM抽象レイヤー
-│   │   └── paper_fetcher.py    # ar5iv全文取得
+│   │   ├── main.py               # エントリポイント — --days-back, --run-id 引数対応
+│   │   ├── collector.py          # arXiv API収集 + キーワードフィルタ
+│   │   ├── classifier.py         # LLMゼロショット分類
+│   │   ├── summarizer.py         # LLM要約生成（ar5iv + アブストラクトフォールバック）
+│   │   ├── llm_client.py         # 複数プロバイダー対応LLM抽象レイヤー
+│   │   └── paper_fetcher.py      # ar5iv全文取得
 │   ├── dashboard/
-│   │   ├── app.py              # トップページ（統計概要）
+│   │   ├── app.py                # トップページ（統計概要）
 │   │   └── pages/
-│   │       ├── 1_Papers.py     # 論文一覧（フィルタ付き）
-│   │       └── 2_Detail.py     # 論文詳細
-│   ├── migration/
-│   │   └── init_db.py          # DBスキーマ初期化
-│   └── utils/                  # ユーティリティスクリプト
-├── notebooks/
-│   └── 01_data_migration.ipynb # フェーズ0: 既存データ移行
+│   │       ├── 1_Papers.py       # 論文一覧（フィルタ付き）
+│   │       ├── 2_Detail.py       # 論文詳細
+│   │       ├── 3_Collect.py      # パイプライン起動UI
+│   │       ├── 4_Settings.py     # キーワードフィルタ管理
+│   │       └── 5_Filtered.py     # フィルタ済み論文レビュー
+│   └── migration/
+│       └── init_db.py            # DBスキーマ初期化（フェーズ0）
 ├── requirements/
 │   ├── base.txt
 │   ├── pipeline.txt
 │   └── dashboard.txt
 └── docs/
-    ├── README.ja.md            # このファイル
-    ├── architecture.md         # アーキテクチャ詳細（英語）
-    └── category_taxonomy.md    # カテゴリ分類体系（英語）
+    ├── README.ja.md              # このファイル
+    ├── architecture.md
+    └── category_taxonomy.md
 ```
 
 ---
@@ -177,63 +171,115 @@ AISecTracker/
 - Docker / Docker Compose
 - いずれか1つのLLM APIキー（Claude / GPT / Gemini）またはローカルのOllamaインスタンス
 
-### 起動手順
+### 環境変数の設定
 
-**1. リポジトリをクローン**
-```bash
-git clone https://github.com/your-org/AISecTracker.git
-cd AISecTracker
-```
+`.env.example` を `.env` にコピーして必要な値を設定してください。
 
-**2. 環境変数を設定**
 ```bash
 cp .env.example .env
-# .env を編集: POSTGRES_PASSWORD、NGINX_USER、NGINX_PASSWORD、使用するLLMのAPIキーを設定
 ```
 
-**3. LLMプロバイダーを選択**
+`.env` の主要な設定値：
 
-`config/settings.yaml` を編集し、`llm.provider` を `anthropic` / `openai` / `gemini` / `ollama` のいずれかに設定してください。
+```bash
+# PostgreSQL
+POSTGRES_PASSWORD=your-secure-password
 
-**4. コンテナを起動**
+# nginx Basic認証 — ダッシュボードへのログインに使用
+NGINX_USER=admin
+NGINX_PASSWORD=your-secure-password
+
+# LLM APIキー — settings.yaml の llm.provider に合わせて1つだけ設定
+ANTHROPIC_API_KEY=sk-ant-...
+OPENAI_API_KEY=sk-...
+GOOGLE_API_KEY=...
+```
+
+### LLMプロバイダーの選択
+
+`config/settings.yaml` を編集して `llm.provider` を設定してください：
+
+```yaml
+llm:
+  provider: anthropic   # anthropic | openai | gemini | ollama
+  model: claude-sonnet-4-6
+  max_tokens: 2048
+```
+
+### 起動
+
 ```bash
 docker compose up -d
 ```
 
-**5. DBを初期化（初回のみ）**
+初回起動時はDBスキーマの作成とデフォルトキーワードフィルタの投入が自動で行われます。
+
+> **セキュリティ上の注意:** デフォルト設定では、ダッシュボードは HTTP（ポート80）+ Basic認証のみで提供されます。
+> 認証情報はネットワーク上を平文で流れます。
+> localhost 以外に公開する場合は、TLS終端リバースプロキシ（nginx + Let's Encrypt、Caddy、またはクラウドロードバランサー等）をスタックの前段に配置してください。
+
+ブラウザで `http://localhost` を開き、`.env` で設定した `NGINX_USER` / `NGINX_PASSWORD` でログインしてください。
+
+### 停止
+
 ```bash
-docker compose run --rm pipeline python -m src.migration.init_db
+docker compose down
 ```
-
-**6. ダッシュボードにアクセス**
-
-http://localhost を開き、`.env` で設定した `NGINX_USER` / `NGINX_PASSWORD` でログインしてください。
 
 ---
 
-## パイプラインの実行
+## 論文の収集
 
-### 通常運用（日次）
+パイプラインはダッシュボードの **Collect** ページから起動します。cronやCLIは不要です。
+
+1. `http://localhost` を開く → **📥 Collect**
+2. **Look-back period**（1〜30日）を設定
+3. **▶ Fetch Papers** をクリック
+
+ダッシュボードには取得件数・分類件数・要約件数のリアルタイム進捗と実行履歴が表示されます。
+
+### 手動実行（任意）
 
 ```bash
-docker compose run --rm pipeline python -m src.pipeline.main
+docker compose exec streamlit python -m src.pipeline.main --days-back 7
 ```
 
-`config/settings.yaml` の `arxiv.days_back`（デフォルト: 2）で指定した日数分の論文を取得します。重複論文は `arxiv_id` で自動スキップされます。
+---
 
-#### ホストcronへの登録（推奨）
+## ロードマップ
 
-```cron
-0 9 * * * cd /path/to/AISecTracker && docker compose run --rm pipeline python -m src.pipeline.main >> logs/pipeline.log 2>&1
+```
+Phase 0  既存論文を新6カテゴリ体系に移行                                    ✅ 完了
+Phase 1  パイプライン（収集 → 分類 → 要約）+ ダッシュボード + Docker        ✅ 現フェーズ
+Phase 2  読解サポート強化（難易度スコア・Q&Aチャット・レコメンド等）
+Phase 3  マルチソース対応・引用ネットワーク・コミュニティ機能
 ```
 
-### イレギュラー対応（過去に遡って取得）
+### フェーズ2 — 読解サポート強化
 
-初回セットアップ時や取得漏れが生じた場合は、以下の手順で対処してください。
+- [ ] 難易度スコア（初心者 / 中級者 / 上級者）
+- [ ] 前提知識リスト（先に読むべき論文・概念）
+- [ ] 専門用語インライングロッサリー
+- [ ] 攻撃・防御対応マップ
+- [ ] RAGベースの論文Q&Aチャット
+- [ ] 類似論文レコメンド
+- [ ] Papers with Code連携（実装リポジトリリンク）
+- [ ] カテゴリ別学習ロードマップ
 
-1. `config/settings.yaml` の `arxiv.days_back` を任意の日数に変更（例: `30`）
-2. パイプラインを手動実行: `docker compose run --rm pipeline python -m src.pipeline.main`
-3. 完了後、`arxiv.days_back` を `2` に戻す
+### フェーズ3 — 拡張・コミュニティ
+
+- [ ] 複数ソース対応（USENIX・IEEE・ACM・NeurIPS 等）
+- [ ] 論文引用ネットワークのグラフ可視化
+- [ ] 新着論文アラート（キーワード・著者・組織指定）
+- [ ] 週次ダイジェスト自動生成
+- [ ] チーム向け論文ディスカッション・アノテーション
+
+---
+
+## 謝辞
+
+[arXiv](https://arxiv.org) のオープンアクセスAPIのご提供に感謝します。
+本プロジェクトはarXiv APIを利用していますが、arXivによる推薦・提携関係はありません。
 
 ---
 

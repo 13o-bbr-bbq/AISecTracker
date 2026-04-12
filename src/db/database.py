@@ -20,6 +20,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
     create_engine,
     func,
     select,
@@ -89,6 +90,7 @@ class Paper(Base):
 
 class Classification(Base):
     __tablename__ = "classifications"
+    __table_args__ = (UniqueConstraint("paper_id", name="uq_classifications_paper_id"),)
 
     id = Column(Integer, primary_key=True)
     paper_id = Column(Integer, ForeignKey("papers.id"), nullable=False)
@@ -105,6 +107,7 @@ class Classification(Base):
 
 class Summary(Base):
     __tablename__ = "summaries"
+    __table_args__ = (UniqueConstraint("paper_id", name="uq_summaries_paper_id"),)
 
     id = Column(Integer, primary_key=True)
     paper_id = Column(Integer, ForeignKey("papers.id"), nullable=False)
@@ -183,6 +186,36 @@ def migrate_tables() -> None:
                 "ADD COLUMN IF NOT EXISTS filter_reason TEXT"
             )
         )
+        # Remove duplicate rows before adding unique constraints.
+        # Keeps the row with the highest id (most recent) for each paper_id.
+        conn.execute(
+            text(
+                "DELETE FROM classifications "
+                "WHERE id NOT IN ("
+                "  SELECT MAX(id) FROM classifications GROUP BY paper_id"
+                ")"
+            )
+        )
+        conn.execute(
+            text(
+                "DELETE FROM summaries "
+                "WHERE id NOT IN ("
+                "  SELECT MAX(id) FROM summaries GROUP BY paper_id"
+                ")"
+            )
+        )
+        conn.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_classifications_paper_id "
+                "ON classifications(paper_id)"
+            )
+        )
+        conn.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_summaries_paper_id "
+                "ON summaries(paper_id)"
+            )
+        )
         conn.commit()
 
     # Seed default keywords (skip if any already exist)
@@ -209,11 +242,16 @@ def upsert_paper(
     raw_data: dict,
     filtered_out: bool = False,
     filter_reason: Optional[str] = None,
-) -> Paper:
-    """Insert a new paper or return the existing one (deduplicated by arxiv_id).
+) -> tuple[Paper, bool]:
+    """Insert a new paper or update mutable metadata of an existing one.
 
-    For existing papers the filtered_out / filter_reason fields are NOT updated
-    so that manual unfilter decisions are preserved.
+    Returns:
+        (paper, is_new) — is_new=True only when a new row was inserted.
+
+    Update policy for existing papers:
+    - Mutable fields (title, abstract, authors, updated_at, raw_data) are refreshed
+      so that arXiv revisions are reflected in the DB.
+    - filtered_out / filter_reason are NOT updated to preserve manual unfilter decisions.
     """
     paper = session.execute(
         select(Paper).where(Paper.arxiv_id == arxiv_id)
@@ -233,8 +271,16 @@ def upsert_paper(
         )
         session.add(paper)
         session.flush()
+        return paper, True
 
-    return paper
+    # Refresh mutable fields for existing papers (arXiv revisions)
+    paper.title = title
+    paper.abstract = abstract
+    paper.authors = authors
+    paper.updated_at = updated_at
+    paper.raw_data = raw_data
+    session.flush()
+    return paper, False
 
 
 def get_unclassified_papers(session: Session, limit: int = 50) -> list[Paper]:
@@ -276,17 +322,23 @@ def save_classification(
     confidence: float,
     classified_by: str = "model_v1",
 ) -> Classification:
+    """Insert or update the classification for a paper (upsert by paper_id)."""
     threshold = 0.80
-    clf = Classification(
-        paper_id=paper_id,
-        primary_category=primary_category,
-        sub_category=sub_category,
-        secondary_tags=secondary_tags,
-        confidence=confidence,
-        classified_by=classified_by,
-        needs_review=confidence < threshold,
-    )
-    session.add(clf)
+    clf = session.execute(
+        select(Classification).where(Classification.paper_id == paper_id)
+    ).scalar_one_or_none()
+
+    if clf is None:
+        clf = Classification(paper_id=paper_id)
+        session.add(clf)
+
+    clf.primary_category = primary_category
+    clf.sub_category = sub_category
+    clf.secondary_tags = secondary_tags
+    clf.confidence = confidence
+    clf.classified_by = classified_by
+    clf.needs_review = confidence < threshold
+    clf.classified_at = datetime.utcnow()
     session.flush()
     return clf
 
@@ -305,15 +357,20 @@ def save_summary(
     results: str,
     model_used: str,
 ) -> Summary:
-    summary = Summary(
-        paper_id=paper_id,
-        overview=overview,
-        contributions=contributions,
-        methodology=methodology,
-        results=results,
-        model_used=model_used,
-    )
-    session.add(summary)
+    """Insert or update the summary for a paper (upsert by paper_id)."""
+    summary = session.execute(
+        select(Summary).where(Summary.paper_id == paper_id)
+    ).scalar_one_or_none()
+
+    if summary is None:
+        summary = Summary(paper_id=paper_id)
+        session.add(summary)
+
+    summary.overview = overview
+    summary.contributions = contributions
+    summary.methodology = methodology
+    summary.results = results
+    summary.model_used = model_used
     session.flush()
     return summary
 
@@ -352,16 +409,48 @@ def count_papers_by_month(session: Session) -> list[dict]:
 # Pipeline run operations
 # ---------------------------------------------------------------------------
 
+# Application-level lock key used with pg_try_advisory_xact_lock to prevent
+# concurrent pipeline runs.  Any fixed bigint is fine; this one is arbitrary.
+_PIPELINE_ADVISORY_LOCK_ID = 20260412
 
-def create_pipeline_run(session: Session, days_back: int) -> PipelineRun:
-    """Insert a new pipeline run record with status=running."""
+
+def create_pipeline_run(session: Session, days_back: int) -> Optional[PipelineRun]:
+    """Insert a new pipeline run record with status=running.
+
+    Uses a PostgreSQL transaction-level advisory lock so that two concurrent
+    callers (e.g. two browser tabs) cannot both create a running job at the
+    same time.
+
+    Returns:
+        The new PipelineRun, or None if another run is already in progress.
+    """
+    # Try to acquire the advisory lock without blocking.  Returns False
+    # immediately if another transaction already holds it.
+    got_lock: bool = session.execute(
+        text("SELECT pg_try_advisory_xact_lock(:lock_id)"),
+        {"lock_id": _PIPELINE_ADVISORY_LOCK_ID},
+    ).scalar()
+
+    if not got_lock:
+        return None
+
+    # Re-check inside the lock: reject if a running job already exists.
+    existing = session.execute(
+        select(PipelineRun)
+        .where(PipelineRun.status == PIPELINE_STATUS_RUNNING)
+        .limit(1)
+    ).scalar_one_or_none()
+
+    if existing is not None:
+        return None
+
     run = PipelineRun(
         status=PIPELINE_STATUS_RUNNING,
         days_back=days_back,
         started_at=datetime.utcnow(),
     )
     session.add(run)
-    session.commit()
+    session.commit()  # Also releases the xact-level advisory lock.
     return run
 
 

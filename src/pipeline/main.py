@@ -62,8 +62,12 @@ def main() -> None:
         PIPELINE_STATUS_FAILED,
         create_pipeline_run,
         get_session,
+        migrate_tables,
         update_pipeline_run,
     )
+
+    # Ensure schema is up to date regardless of whether the dashboard was opened first
+    migrate_tables()
 
     # ---------------------------------------------------------------------- #
     # Resolve or create pipeline_runs record
@@ -73,7 +77,12 @@ def main() -> None:
     else:
         with get_session() as session:
             run = create_pipeline_run(session, days_back=days_back)
-            run_id = run.id
+        if run is None:
+            logger.error(
+                "Cannot start pipeline: another run is already in progress."
+            )
+            sys.exit(1)
+        run_id = run.id
 
     logger.info("Pipeline run id=%d  days_back=%d", run_id, days_back)
 
