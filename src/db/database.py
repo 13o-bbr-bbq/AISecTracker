@@ -392,17 +392,43 @@ def count_papers_by_category(session: Session) -> list[dict]:
 
 
 def count_papers_by_month(session: Session) -> list[dict]:
-    """Return paper counts grouped by year-month of published_at."""
+    """Return non-filtered paper counts grouped by year-month of published_at."""
     rows = session.execute(
         select(
             func.to_char(Paper.published_at, "YYYY-MM").label("month"),
             func.count(Paper.id).label("count"),
         )
         .where(Paper.published_at.isnot(None))
+        .where(Paper.filtered_out == False)  # noqa: E712
         .group_by("month")
         .order_by("month")
     ).all()
     return [{"month": r.month, "count": r.count} for r in rows]
+
+
+def count_total_papers(session: Session) -> int:
+    """Return the total number of collected papers, excluding filtered-out ones."""
+    return session.execute(
+        select(func.count(Paper.id)).where(Paper.filtered_out == False)  # noqa: E712
+    ).scalar_one()
+
+
+def count_classified_papers(session: Session) -> int:
+    """Return the number of non-filtered papers that have a classification record."""
+    return session.execute(
+        select(func.count(Classification.id))
+        .join(Paper, Paper.id == Classification.paper_id)
+        .where(Paper.filtered_out == False)  # noqa: E712
+    ).scalar_one()
+
+
+def count_summarized_papers(session: Session) -> int:
+    """Return the number of non-filtered papers that have a summary record."""
+    return session.execute(
+        select(func.count(Summary.id))
+        .join(Paper, Paper.id == Summary.paper_id)
+        .where(Paper.filtered_out == False)  # noqa: E712
+    ).scalar_one()
 
 
 # ---------------------------------------------------------------------------

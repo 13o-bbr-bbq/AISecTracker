@@ -9,6 +9,7 @@ from src.db.database import (
     Classification,
     count_papers_by_category,
     count_papers_by_month,
+    count_total_papers,
     migrate_tables,
     get_session,
 )
@@ -53,7 +54,8 @@ monthly_df = load_monthly_counts()
 
 # --- Metrics ---
 col1, col2, col3 = st.columns(3)
-total = int(cat_df["count"].sum()) if not cat_df.empty else 0
+with get_session() as _s:
+    total = count_total_papers(_s)
 col1.metric("Total Papers", f"{total:,}")
 
 if not monthly_df.empty:

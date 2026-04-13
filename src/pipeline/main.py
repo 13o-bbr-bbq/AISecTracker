@@ -102,22 +102,32 @@ def main() -> None:
             update_pipeline_run(session, run_id, collected_count=len(papers))
 
         # ------------------------------------------------------------------ #
-        # 2. Classify
+        # 2. Classify — loop until all unclassified papers are processed
         # ------------------------------------------------------------------ #
         from src.pipeline.classifier import classify_papers
 
         logger.info("=== Stage 2: Classify ===")
-        classified = classify_papers(batch_size=cfg["pipeline"]["batch_size"])
+        classified = 0
+        while True:
+            n = classify_papers(batch_size=cfg["pipeline"]["batch_size"])
+            classified += n
+            if n == 0:
+                break
         with get_session() as session:
             update_pipeline_run(session, run_id, classified_count=classified)
 
         # ------------------------------------------------------------------ #
-        # 3. Summarize
+        # 3. Summarize — loop until all unsummarized papers are processed
         # ------------------------------------------------------------------ #
         from src.pipeline.summarizer import summarize_papers
 
         logger.info("=== Stage 3: Summarize ===")
-        summarized = summarize_papers(batch_size=cfg["pipeline"]["batch_size"])
+        summarized = 0
+        while True:
+            n = summarize_papers(batch_size=cfg["pipeline"]["batch_size"])
+            summarized += n
+            if n == 0:
+                break
         with get_session() as session:
             update_pipeline_run(
                 session,

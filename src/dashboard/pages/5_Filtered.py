@@ -30,10 +30,7 @@ st.caption(
 # --------------------------------------------------------------------------- #
 # Pagination state
 # --------------------------------------------------------------------------- #
-PAGE_SIZE = 50
-
-if "filtered_page" not in st.session_state:
-    st.session_state["filtered_page"] = 0
+PAGE_SIZE = 20
 
 with get_session() as session:
     total = count_filtered_papers(session)
@@ -43,9 +40,24 @@ if total == 0:
     st.stop()
 
 total_pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
-page = st.session_state["filtered_page"]
+page = int(st.session_state.get("filtered_page", 0))
+page = min(page, total_pages - 1)
 
-st.caption(f"{total} filtered papers total — page {page + 1} of {total_pages}")
+# --------------------------------------------------------------------------- #
+# Pagination controls (top)
+# --------------------------------------------------------------------------- #
+p_col1, p_col2, p_col3 = st.columns([1, 3, 1])
+if p_col1.button("← Prev", disabled=page == 0, key="filtered_prev_top"):
+    st.session_state["filtered_page"] = page - 1
+    st.rerun()
+p_col2.markdown(
+    f"<div style='text-align:center'>Page {page + 1} / {total_pages}"
+    f"&nbsp;&nbsp;({total} papers total)</div>",
+    unsafe_allow_html=True,
+)
+if p_col3.button("Next →", disabled=page >= total_pages - 1, key="filtered_next_top"):
+    st.session_state["filtered_page"] = page + 1
+    st.rerun()
 
 # --------------------------------------------------------------------------- #
 # Paper list
@@ -54,8 +66,9 @@ offset = page * PAGE_SIZE
 with get_session() as session:
     papers = get_filtered_papers(session, limit=PAGE_SIZE, offset=offset)
 
-for paper in papers:
-    label = f"{paper.title}  ({paper.published_at or '—'})"
+for i, paper in enumerate(papers, start=1):
+    row_num = offset + i
+    label = f"**#{row_num}** {paper.title}  `{paper.published_at or '—'}`"
     with st.expander(label):
         col_meta, col_action = st.columns([5, 1])
         with col_meta:
@@ -73,15 +86,3 @@ for paper in papers:
                     unfilter_paper(session, paper.id)
                 st.success(f'Moved "{paper.title[:60]}..." to active.')
                 st.rerun()
-
-# --------------------------------------------------------------------------- #
-# Pagination controls
-# --------------------------------------------------------------------------- #
-st.divider()
-prev_col, _, next_col = st.columns([1, 8, 1])
-if prev_col.button("← Prev", disabled=page == 0):
-    st.session_state["filtered_page"] -= 1
-    st.rerun()
-if next_col.button("Next →", disabled=page >= total_pages - 1):
-    st.session_state["filtered_page"] += 1
-    st.rerun()

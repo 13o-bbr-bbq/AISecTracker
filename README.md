@@ -74,9 +74,9 @@ LLM API (Claude / GPT / Gemini / Ollama) ──▶ classifier + summarizer
 | Page | URL | Description |
 |------|-----|-------------|
 | **🔒 Overview** | `/` | Metrics (total papers, this month, needs review) and trend charts |
-| **📄 Papers** | `/Papers` | Paper list with category and keyword filters; shows arXiv abstract |
-| **🔍 Detail** | `/Detail` | Full paper view — classification, tags, authors, structured summary, abstract |
-| **📥 Collect** | `/Collect` | Trigger collect → classify → summarize pipeline with days_back selector; shows run history |
+| **📄 Papers** | `/Papers` | Paper list with category/keyword filters, pagination, and in-page detail modal |
+| **🔍 Detail** | `/Detail` | Redirects to Papers; paper details open as a modal dialog from the Papers list |
+| **📥 Collect** | `/Collect` | Trigger pipeline with days_back selector; shows latest run stats and current database totals |
 | **⚙️ Settings** | `/Settings` | Manage keyword filter list (add / enable / disable / delete) |
 | **🚫 Filtered Papers** | `/Filtered_Papers` | Review papers excluded by keyword filter; manually move to active pipeline |
 
@@ -204,6 +204,24 @@ llm:
   provider: anthropic   # anthropic | openai | gemini | ollama
   model: claude-sonnet-4-6
   max_tokens: 2048
+```
+
+**Ollama (local) additional setup:**
+
+Ollama must listen on all network interfaces so the Docker container can reach it:
+
+```bash
+OLLAMA_HOST=0.0.0.0 ollama serve
+```
+
+Set `ollama_base_url` to `host.docker.internal` (not `localhost`) in `settings.yaml`:
+
+```yaml
+llm:
+  provider: ollama
+  model: llama3.2
+  max_tokens: 2048
+  ollama_base_url: http://host.docker.internal:11434
 ```
 
 ### Start
