@@ -12,10 +12,10 @@ arxiv:
 
 llm:
   # provider: "anthropic" | "openai" | "gemini" | "ollama"
-  provider: openai
-  model: gpt-4o
+  provider: ollama
+  model: llama3.2:3B
   max_tokens: 2048
-  # ollama_base_url: http://localhost:11434  # only for ollama
+  # ollama_base_url: http://host.docker.internal:11434  # only for ollama
 
 pipeline:
   batch_size: 50

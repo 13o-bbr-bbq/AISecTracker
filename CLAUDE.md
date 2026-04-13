@@ -89,7 +89,7 @@ See [docs/category_taxonomy.md](docs/category_taxonomy.md) for full guidelines.
 - `src/pipeline/summarizer.py` — LLM API calls and structured output parsing via `llm_client.py`; skips `filtered_out=True` papers
 - `src/pipeline/llm_client.py` — multi-provider LLM abstraction (Anthropic / OpenAI / Gemini / Ollama)
 - `src/pipeline/paper_fetcher.py` — ar5iv full-text fetch; abstract fallback
-- `src/pipeline/main.py` — pipeline entry point; accepts `--days-back N` and `--run-id ID` CLI args; updates `pipeline_runs` table
+- `src/pipeline/main.py` — pipeline entry point; accepts `--days-back N` and `--run-id ID` CLI args; loops classify and summarize until all papers are processed (not just one batch); updates `pipeline_runs` table
 - `src/db/database.py` — all DB operations; do not write raw SQL in other modules
 - `src/migration/` — one-time migration scripts; do not touch after Phase 0
 - `src/utils/` — standalone utility scripts (e.g. data importers)
@@ -100,8 +100,8 @@ See [docs/category_taxonomy.md](docs/category_taxonomy.md) for full guidelines.
 |------|-----|-------------|
 | `src/dashboard/app.py` | `/` | Statistics overview (metrics + charts) |
 | `src/dashboard/pages/1_Papers.py` | `/Papers` | Paper list with category/keyword filters |
-| `src/dashboard/pages/2_Detail.py` | `/Detail` | Individual paper detail view |
-| `src/dashboard/pages/3_Collect.py` | `/Collect` | Trigger pipeline from dashboard (days_back slider + run history) |
+| `src/dashboard/pages/2_Detail.py` | `/Detail` | Redirects to Papers page; detail is shown as a modal dialog in Papers |
+| `src/dashboard/pages/3_Collect.py` | `/Collect` | Trigger pipeline from dashboard; shows "Latest Run" stats and "Current Database State" in real time |
 | `src/dashboard/pages/4_Settings.py` | `/Settings` | Keyword filter management (add/enable/disable/delete) |
 | `src/dashboard/pages/5_Filtered.py` | `/Filtered_Papers` | Review papers excluded by keyword filter; move to active |
 
@@ -134,6 +134,8 @@ See [docs/category_taxonomy.md](docs/category_taxonomy.md) for full guidelines.
 - It is triggered from the **Collect** page (`/Collect`) in the dashboard.
 - Internally, the dashboard calls `subprocess.Popen(["python", "-m", "src.pipeline.main", "--days-back", N, "--run-id", ID])`.
 - To run manually: `docker compose exec streamlit python -m src.pipeline.main --days-back 7`
+- `create_pipeline_run()` uses a PostgreSQL transaction-level advisory lock (`pg_try_advisory_xact_lock`) to prevent concurrent runs. It returns `None` if another run is already in progress; callers must handle `None`.
+- Classify and summarize stages loop with `while n > 0:` until no unprocessed papers remain, so a single run always completes all pending papers regardless of `batch_size`.
 
 ### General Rules
 
@@ -154,7 +156,7 @@ llm:
   provider: anthropic   # anthropic | openai | gemini | ollama
   model: claude-sonnet-4-6
   max_tokens: 1024
-  # ollama_base_url: http://localhost:11434
+  # ollama_base_url: http://host.docker.internal:11434
 ```
 
 Required environment variables per provider:
@@ -164,7 +166,12 @@ Required environment variables per provider:
 | `anthropic` | `ANTHROPIC_API_KEY` |
 | `openai` | `OPENAI_API_KEY` |
 | `gemini` | `GOOGLE_API_KEY` |
-| `ollama` | `OLLAMA_BASE_URL` (default: `http://localhost:11434`) |
+| `ollama` | *(none required; URL configured via `ollama_base_url` in settings.yaml)* |
+
+**Ollama local setup notes:**
+- Use `ollama_base_url: http://host.docker.internal:11434` (not `localhost`) so the Docker container can reach the host.
+- Ollama must listen on all interfaces: start with `OLLAMA_HOST=0.0.0.0 ollama serve`.
+- `docker-compose.override.yml` adds `extra_hosts: host.docker.internal:host-gateway` to the streamlit service so `host.docker.internal` resolves on Linux (Docker Desktop handles this automatically on Mac/Windows).
 
 ### Docker / Infrastructure
 
@@ -175,7 +182,7 @@ Required environment variables per provider:
 - `PYTHONPATH=/app` must be set in the `streamlit` service environment so `src.*` imports resolve correctly
 - There is no Obsidian volume mount — summaries are stored in PostgreSQL only
 - Keep local and server deployments compatible; do not introduce local-only assumptions
-- `docker-compose.override.yml` is used for local development only (e.g. exposing PostgreSQL on port 5433); do not commit production settings there
+- `docker-compose.override.yml` is used for local development only; current entries: PostgreSQL port 5433 exposure, `extra_hosts: host.docker.internal:host-gateway` for Ollama access from the container; do not commit production settings there
 
 ### arXiv API Attribution
 

@@ -18,6 +18,10 @@ from src.db.database import (
     PIPELINE_STATUS_COMPLETED,
     PIPELINE_STATUS_FAILED,
     PIPELINE_STATUS_RUNNING,
+    count_classified_papers,
+    count_filtered_papers,
+    count_summarized_papers,
+    count_total_papers,
     create_pipeline_run,
     get_pipeline_runs,
     get_session,
@@ -106,28 +110,89 @@ if submitted and not is_running:
 # Status display
 # --------------------------------------------------------------------------- #
 st.divider()
-st.subheader("Pipeline Status")
+st.subheader("Latest Run")
 
 if latest is None:
     st.info("No runs yet.")
 elif latest.status == PIPELINE_STATUS_RUNNING:
     st.warning(f"⏳ Running... (days_back={latest.days_back})")
     cols = st.columns(3)
-    cols[0].metric("Collected", latest.collected_count if latest.collected_count is not None else "—")
-    cols[1].metric("Classified", latest.classified_count if latest.classified_count is not None else "—")
-    cols[2].metric("Summarized", latest.summarized_count if latest.summarized_count is not None else "—")
+    cols[0].metric(
+        "New Papers Added",
+        latest.collected_count if latest.collected_count is not None else "—",
+        help="Papers newly inserted into the database in this run.",
+    )
+    cols[1].metric(
+        "Classified (this run)",
+        latest.classified_count if latest.classified_count is not None else "—",
+        help="Papers classified by LLM in this run.",
+    )
+    cols[2].metric(
+        "Summarized (this run)",
+        latest.summarized_count if latest.summarized_count is not None else "—",
+        help="Papers summarized by LLM in this run.",
+    )
     time.sleep(3)
     st.rerun()
 elif latest.status == PIPELINE_STATUS_COMPLETED:
     st.success("✅ Completed")
     cols = st.columns(3)
-    cols[0].metric("Collected", latest.collected_count)
-    cols[1].metric("Classified", latest.classified_count)
-    cols[2].metric("Summarized", latest.summarized_count)
+    cols[0].metric(
+        "New Papers Added",
+        latest.collected_count if latest.collected_count is not None else "—",
+        help="Papers newly inserted into the database in this run.",
+    )
+    cols[1].metric(
+        "Classified (this run)",
+        latest.classified_count if latest.classified_count is not None else "—",
+        help="Papers classified by LLM in this run.",
+    )
+    cols[2].metric(
+        "Summarized (this run)",
+        latest.summarized_count if latest.summarized_count is not None else "—",
+        help="Papers summarized by LLM in this run.",
+    )
 elif latest.status == PIPELINE_STATUS_FAILED:
     st.error("❌ Pipeline failed")
     if latest.error_message:
         st.code(latest.error_message)
+
+# --------------------------------------------------------------------------- #
+# Current database state
+# --------------------------------------------------------------------------- #
+st.divider()
+st.subheader("Current Database State")
+with get_session() as _s:
+    db_total = count_total_papers(_s)
+    db_filtered = count_filtered_papers(_s)
+    db_classified = count_classified_papers(_s)
+    db_summarized = count_summarized_papers(_s)
+
+db_unclassified = db_total - db_classified
+db_unsummarized = db_classified - db_summarized
+
+dc1, dc2, dc3, dc4 = st.columns(4)
+dc1.metric("Total Active Papers", db_total, help="Non-filtered papers in the database.")
+dc2.metric("Filtered Papers", db_filtered, help="Papers excluded by keyword filter.")
+dc3.metric(
+    "Classified",
+    db_classified,
+    delta=f"{db_unclassified} pending" if db_unclassified > 0 else None,
+    delta_color="inverse" if db_unclassified > 0 else "normal",
+    help="Active papers with a classification record.",
+)
+dc4.metric(
+    "Summarized",
+    db_summarized,
+    delta=f"{db_unsummarized} pending" if db_unsummarized > 0 else None,
+    delta_color="inverse" if db_unsummarized > 0 else "normal",
+    help="Classified papers with a summary record.",
+)
+if db_unclassified > 0 or db_unsummarized > 0:
+    st.caption(
+        f"⚠️ {db_unclassified} unclassified and {db_unsummarized} unsummarized papers remain. "
+        "Run **▶ Fetch Papers** again to process them."
+    )
 
 # --------------------------------------------------------------------------- #
 # Run history

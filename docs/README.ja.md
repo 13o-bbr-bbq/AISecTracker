@@ -74,9 +74,9 @@ LLM API（Claude / GPT / Gemini / Ollama）──▶ 分類・要約
 | ページ | URL | 説明 |
 |--------|-----|------|
 | **🔒 Overview** | `/` | 総論文数・今月の論文数・要レビュー件数のメトリクスとトレンドグラフ |
-| **📄 Papers** | `/Papers` | カテゴリ・キーワードフィルタ付き論文一覧。arXivアブストラクトを表示 |
-| **🔍 Detail** | `/Detail` | 論文詳細 — 分類・タグ・著者・構造化サマリ・アブストラクト |
-| **📥 Collect** | `/Collect` | days_backを指定してパイプラインを起動。実行履歴を表示 |
+| **📄 Papers** | `/Papers` | カテゴリ・キーワードフィルタ付き論文一覧（ページネーション・行番号・カラーバッジ）。論文選択でモーダル詳細を表示 |
+| **🔍 Detail** | `/Detail` | Papers ページにリダイレクト。論文詳細はPapers一覧からモーダルで表示 |
+| **📥 Collect** | `/Collect` | days_backを指定してパイプラインを起動。今回実行の結果と現在のDB実態を分けて表示 |
 | **⚙️ Settings** | `/Settings` | キーワードフィルタの追加・有効化・無効化・削除 |
 | **🚫 Filtered Papers** | `/Filtered_Papers` | キーワードフィルタで除外された論文の一覧。手動でアクティブに移動可能 |
 
@@ -204,6 +204,24 @@ llm:
   provider: anthropic   # anthropic | openai | gemini | ollama
   model: claude-sonnet-4-6
   max_tokens: 2048
+```
+
+**Ollama（ローカル）の追加設定:**
+
+DockerコンテナからOllamaに接続するため、全インターフェースでListenさせる必要があります：
+
+```bash
+OLLAMA_HOST=0.0.0.0 ollama serve
+```
+
+`settings.yaml` の `ollama_base_url` は `localhost` ではなく `host.docker.internal` を指定してください：
+
+```yaml
+llm:
+  provider: ollama
+  model: llama3.2
+  max_tokens: 2048
+  ollama_base_url: http://host.docker.internal:11434
 ```
 
 ### 起動
